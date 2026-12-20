@@ -1,0 +1,3 @@
+[submodule "native/extern/CommonLibSSE-NG"]
+	path = native/extern/CommonLibSSE-NG
+	url = https://github.com/alandtse/CommonLibSSE-NG.git
