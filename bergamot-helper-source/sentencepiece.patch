@@ -1,0 +1,16 @@
+diff --git a/third_party/protobuf-lite/google/protobuf/stubs/hash.h b/third_party/protobuf-lite/google/protobuf/stubs/hash.h
+index fd8ba15..6d6870a 100644
+--- a/third_party/protobuf-lite/google/protobuf/stubs/hash.h
++++ b/third_party/protobuf-lite/google/protobuf/stubs/hash.h
+@@ -106,7 +106,10 @@
+ // And.. they are moved back to stdext in MSVC 2013 (haven't checked 2012). That
+ // said, use unordered_map for MSVC 2010 and beyond is our safest bet.
+ #elif defined(_MSC_VER)
+-# if _MSC_VER >= 1600  // Since Visual Studio 2010
++# if _MSC_VER >= 1900  // VS2015+: std::hash_compare was removed; use std::map fallback below
++#  undef GOOGLE_PROTOBUF_HAVE_HASH_MAP
++#  undef GOOGLE_PROTOBUF_HAVE_HASH_SET
++# elif _MSC_VER >= 1600  // Since Visual Studio 2010
+ #  define GOOGLE_PROTOBUF_HAS_CXX11_HASH
+ #  define GOOGLE_PROTOBUF_HASH_COMPARE std::hash_compare
+ # elif _MSC_VER >= 1500  // Since Visual Studio 2008

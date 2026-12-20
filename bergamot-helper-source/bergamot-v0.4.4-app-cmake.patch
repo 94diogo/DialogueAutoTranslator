@@ -1,0 +1,9 @@
+diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
+index b5c6a43..5754f7c 100644
+--- a/app/CMakeLists.txt
++++ b/app/CMakeLists.txt
+@@ -1,2 +1,4 @@
+ add_executable(bergamot bergamot.cpp)
+ target_link_libraries(bergamot PRIVATE bergamot-translator)
++add_executable(dat_translator dat_translator.cpp)
++target_link_libraries(dat_translator PRIVATE bergamot-translator)
