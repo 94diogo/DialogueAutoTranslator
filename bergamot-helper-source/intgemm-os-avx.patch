@@ -1,0 +1,48 @@
+diff --git a/intgemm/intgemm.cc b/intgemm/intgemm.cc
+index 58e4bc5..24f4980 100644
+--- a/intgemm/intgemm.cc
++++ b/intgemm/intgemm.cc
+@@ -58,20 +58,36 @@ CPUType RealCPUID() {
+   unsigned int m = __get_cpuid_max(0, 0);
+   unsigned int eax, ebx, ecx, edx;
+ #  endif
++  // MCM Auto Translator: the CPUID feature bits say what the CPU can do, not what the OS saves on a
++  // context switch, so AVX2 also needs OSXSAVE (CPUID.1:ECX bit 27) and the YMM state in XCR0 (some
++  // VMs, XSAVE turned off). AVX512 kernels are never chosen: a player crashed on one, and they cannot
++  // be tested on the machines this is built and tested on. AVX2 is the tested top level.
++  bool osAVX = false;
++  if (m >= 1) {
++#  if defined(_MSC_VER)
++    __cpuid(regs, 1);
++#  else
++    __cpuid_count(1, 0, eax, ebx, ecx, edx);
++#  endif
++    if ((ecx & (1 << 27)) && (ecx & (1 << 28))) {
++#  if defined(_MSC_VER)
++      const unsigned long long xcr0 = _xgetbv(0);
++#  else
++      unsigned int xlo, xhi;
++      __asm__ volatile("xgetbv" : "=a"(xlo), "=d"(xhi) : "c"(0));
++      const unsigned long long xcr0 = (static_cast<unsigned long long>(xhi) << 32) | xlo;
++#  endif
++      osAVX = (xcr0 & 0x6) == 0x6;           // XMM + YMM
++    }
++  }
+   if (m >= 7) {
+ #  if defined(_MSC_VER)
+     __cpuid(regs, 7);
+ #  else
+     __cpuid_count(7, 0, eax, ebx, ecx, edx);
+ #  endif
+-#  ifdef INTGEMM_COMPILER_SUPPORTS_AVX512VNNI
+-    if (ecx & (1 << 11)) return CPUType::AVX512VNNI;
+-#  endif
+-#  ifdef INTGEMM_COMPILER_SUPPORTS_AVX512BW
+-    if (ebx & (1 << 30)) return CPUType::AVX512BW;
+-#  endif
+ #  ifdef INTGEMM_COMPILER_SUPPORTS_AVX2
+-    if (ebx & (1 << 5)) return CPUType::AVX2;
++    if (osAVX && (ebx & (1 << 5))) return CPUType::AVX2;
+ #   endif
+   }
+   if (m >= 1) {

@@ -15,6 +15,7 @@ O `dat_translator.exe` usa o motor Bergamot (Mozilla Public License 2.0). Este a
 - `bergamot-v0.4.4-app-cmake.patch`: 2 linhas em `app/CMakeLists.txt` (inclui o alvo do helper).
 - `dat_translator.cpp`: programa novo do helper (arquivo adicionado em `app/`).
 - `ssplit-cpp.patch`: `add_definitions(-DPCRE2_STATIC)` em `CMakeLists.txt`.
+- `intgemm-os-avx.patch`: intgemm/intgemm.cc. Escolhe AVX2/AVX-512 só se o sistema operacional liberou os registradores (OSXSAVE e XCR0); antes escolhia só pelo CPUID, e um PC com AVX-512 não liberado derrubava o helper.
 - `sentencepiece.patch`: ajuste do `hash.h` do protobuf-lite (fallback para `std::map` no MSVC 2015 ou posterior).
 
 ## Como reproduzir
