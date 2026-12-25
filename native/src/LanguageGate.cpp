@@ -18,10 +18,10 @@ namespace
 
     // Palavras de função do português. Sem "me", "do", "a": coincidem com o inglês.
     const std::set<std::string> kPortuguese = {
-        "de", "que", "o", "os", "um", "uma", "uns", "umas", "não", "nao", "você", "voce",
+        "de", "que", "o", "os", "um", "uma", "umas", "não", "nao", "você", "voce",
         "em", "para", "com", "por", "eu", "se", "mas", "é", "está", "estou", "isso", "esse",
-        "essa", "eles", "elas", "nós", "nos", "seu", "sua", "meu", "minha", "ele", "ela",
-        "também", "muito", "já", "ao", "dos", "das", "na", "nas", "pelo", "pela"};
+        "essa", "eles", "elas", "nós", "seu", "sua", "meu", "minha", "ele", "ela",
+        "também", "muito", "já", "ao", "dos", "na", "nas", "pelo", "pela"};
 
     // Acentos do português em UTF-8 (sequências de dois bytes).
     bool HasPortugueseAccent(const std::string& s)
@@ -125,9 +125,10 @@ LanguageVerdict JudgeLanguage(const std::string& text)
 
 namespace
 {
-    enum Lang { kEn = 0, kPt, kEs, kIt, kLangCount };
+    // pl entra só como detecção de origem para bloquear: polonês nunca é origem traduzida (ver ShouldTranslate).
+    enum Lang { kEn = 0, kPt, kEs, kIt, kPl, kDe, kFr, kLangCount };
 
-    const char* const kLatinNames[kLangCount] = {"en", "pt", "es", "it"};
+    const char* const kLatinNames[kLangCount] = {"en", "pt", "es", "it", "pl", "de", "fr"};
 
     // Uma palavra que aparece em mais de uma lista não vota (calculado na hora).
     const std::set<std::string> kEnWords = { "i",
@@ -147,9 +148,9 @@ namespace
         "please", "welcome", "traveler", "stranger", "friend", "listen", "wait", "stop", "run", "fight"};
 
     const std::set<std::string> kPtWords = { "me", "te", "no", "era", "dá", "deves", "deve", "dê", "diga", "diz", "vejo", "olha", "veja", "ouça", "espere", "um",
-        "de", "que", "o", "os", "um", "uma", "uns", "umas", "não", "nao", "você", "voce", "vocês", "em", "para",
+        "de", "que", "o", "os", "um", "uma", "umas", "não", "nao", "você", "voce", "vocês", "em", "para",
         "com", "por", "eu", "se", "mas", "é", "está", "estou", "isso", "esse", "essa", "eles", "elas", "nós",
-        "nos", "seu", "sua", "meu", "minha", "ele", "ela", "também", "muito", "já", "ao", "dos", "das", "na",
+        "seu", "sua", "meu", "minha", "ele", "ela", "também", "muito", "já", "ao", "dos", "na",
         "nas", "pelo", "pela", "vou", "tem", "têm", "ter", "foi", "são", "aqui", "agora", "mais", "bem",
         "então", "ainda", "depois", "tudo", "fazer", "dizer", "sim", "lhe", "lhes", "nosso", "nossa", "deles",
         "pra", "pro", "estão", "estamos", "tenho", "tinha", "preciso", "ninguém", "alguém", "coisa", "hoje",
@@ -159,7 +160,7 @@ namespace
         "cidade", "guarda", "mim", "ti", "comigo", "contigo", "conosco", "até", "sobre", "entre", "sem",
         "depressa", "viajante", "estranho", "amigo", "amiga", "casa", "mundo", "vida", "tempo", "noite"};
 
-    const std::set<std::string> kEsWords = { "de", "la", "que", "se", "me", "te", "nos", "en", "un", "por", "para", "no", "o", "era", "mi", "si", "hasta", "como", "tú",
+    const std::set<std::string> kEsWords = { "de", "la", "que", "se", "me", "te", "en", "un", "por", "para", "no", "o", "era", "mi", "si", "hasta", "como", "tú",
         "el", "los", "las", "una", "unos", "unas", "del", "con", "sin", "pero", "como", "muy", "estás", "estoy",
         "eres", "soy", "es", "yo", "tú", "usted", "ustedes", "nosotros", "vosotros", "su", "sus", "nuestro",
         "nuestra", "esto", "eso", "ese", "aquí", "ahora", "siempre", "cuando", "donde", "quién", "qué", "cómo",
@@ -178,7 +179,7 @@ namespace
         "hanno", "non", "mi", "ti", "ci", "vi", "si", "un", "uno", "una", "per", "con", "da", "su", "tra", "fra",
         "anche", "ma", "però", "perché", "perche", "cosa", "come", "dove", "quando", "chi", "qui", "qua", "là",
         "ora", "adesso", "sempre", "mai", "molto", "tutto", "tutti", "niente", "nulla", "qualcosa", "grazie",
-        "prego", "ciao", "signore", "signora", "questo", "questa", "quello", "quella", "io", "tu", "lui", "lei",
+        "prego", "ciao", "signore", "signora", "questo", "questa", "quello", "quella", "io", "lei",
         "noi", "voi", "loro", "mio", "mia", "tuo", "tua", "suo", "sua", "nostro", "nostra", "vostro", "fare",
         "dire", "andare", "essere", "avere", "può", "posso", "voglio", "vuoi", "vado", "vai", "va", "vieni",
         "vengo", "già", "più", "così", "ancora", "allora", "dopo", "prima", "sì", "sto", "stai", "stanno",
@@ -193,9 +194,41 @@ namespace
     const std::set<std::string> kItElide = {"l", "dell", "un", "c", "all", "nell", "sull", "quest", "dall",
                                             "com", "dov", "anch", "nient", "senz", "buon", "quell", "bell"};
 
+    // Palavras de função e comuns do polonês. Sem palavras que também são inglês, português,
+    // espanhol ou italiano (ex.: "on", "my", "to"): elas não votam.
+    const std::set<std::string> kPlWords = { "nie", "się", "jest", "że", "jak", "ale", "już", "tylko", "być",
+        "tak", "mnie", "ciebie", "jego", "jej", "nam", "wam", "pan", "pani", "dziękuję", "proszę",
+        "cześć", "smok", "smoki", "miasto", "wioska", "strażnik", "złoto", "miecz", "wiem", "chcę", "mogę",
+        "nic", "wszystko", "nikt", "gdzie", "kto", "czy", "może", "bardzo", "dla", "przez", "podróżniku",
+        "witaj", "zostań", "idź", "teraz", "tutaj", "jeszcze", "więc", "ja", "ty", "ona", "wy", "oni", "mój",
+        "twój", "tego", "tej", "bo"};
+
+    // Palavras de função e comuns do alemão. Sem palavras que também são inglês, português, espanhol,
+    // italiano ou polonês (ex.: "was", "in", "an", "am", "will", "die" fica: não existe nas outras).
+    const std::set<std::string> kDeWords = { "und", "nicht", "ist", "der", "die", "sie",
+        "wir", "ihr", "ein", "eine", "einen", "einem", "einer", "mit", "auf", "für", "von", "zu", "zum", "zur",
+        "dem", "den", "des", "bei", "nach", "aus", "auch", "noch", "schon", "aber", "doch", "nur", "sehr",
+        "hier", "dort", "wenn", "dann", "weil", "daß", "wie", "kann", "kannst", "können", "muss",
+        "müssen", "soll", "sollen", "möchte", "bin", "bist", "sind", "seid", "habe", "hast", "hat", "haben",
+        "sein", "war", "waren", "wird", "werden", "wurde", "nichts", "alles", "jetzt", "immer", "niemand",
+        "jemand", "ihnen", "euch", "dir", "dich", "mich", "mir", "meine", "meinen", "dein", "deine",
+        "kein", "keine", "euer", "eure", "über", "durch", "gegen", "ohne", "hinter", "unter", "zwischen",
+        "viel", "viele", "wieder", "vielleicht", "bitte", "danke", "hallo", "tschüss", "nein", "komm", "geh",
+        "warte", "sprich", "willkommen", "wer", "zeig", "drachen", "schwert", "stadt", "dorf", "wache", "reisender", "fremder", "freund"};
+
+    // Palavras de função e comuns do francês. Sem "le", "la", "les", "un", "de", "que", "qui", "ou", "mais",
+    // "bien", "va", "son", "a", "est" fora das listas que coincidem com outras línguas.
+    const std::set<std::string> kFrWords = { "je", "elle", "elles", "nous", "vous", "ils", "suis", "sont",
+        "ne", "pas", "et", "est", "bienvenue", "neuf", "prends", "ai", "montre", "passé", "pour", "avec", "dans", "sans", "sous", "chez", "très", "trop", "merci", "bonjour",
+        "bonsoir", "monsieur", "madame", "voyageur", "étranger", "épée", "rien", "personne", "quoi", "ici",
+        "maintenant", "toujours", "encore", "aussi", "déjà", "peut", "veux", "voulez", "pouvez", "faut", "allez",
+        "venez", "écoutez", "attendez", "regardez", "dites", "fais", "fait", "faire", "être", "avoir", "vais",
+        "ça", "cette", "ce", "ces", "votre", "notre", "leur", "leurs", "quand", "comment", "pourquoi", "parce",
+        "toi", "moi", "eux", "ses", "mes", "tes", "vos", "au", "aux", "une", "bonne"};
+
     struct Scores
     {
-        int s[kLangCount] = {0, 0, 0, 0};
+        int s[kLangCount] = {};
     };
 
     // Lê um ponto de código UTF-8. Bytes inválidos viram U+FFFD e avançam 1.
@@ -271,7 +304,17 @@ namespace
         if (cp >= 0xC0 && cp <= 0xDE && cp != 0xD7) {
             return cp + 0x20;
         }
-        return cp;
+        // Maiúsculas polonesas da Latin Extended-A (Ą Ę Ł Ń Ś Ź Ż): a minúscula não segue o padrão par/ímpar.
+        switch (cp) {
+            case 0x104: return 0x105;  // Ą
+            case 0x118: return 0x119;  // Ę
+            case 0x141: return 0x142;  // Ł
+            case 0x143: return 0x144;  // Ń
+            case 0x15A: return 0x15B;  // Ś
+            case 0x179: return 0x17A;  // Ź
+            case 0x17B: return 0x17C;  // Ż
+            default: return cp;
+        }
     }
 
     // Formas só do chinês simplificado, só do tradicional e só do japonês.
@@ -355,8 +398,10 @@ namespace
     Scores ScoreLatin(const std::string& text)
     {
         Scores sc;
-        const std::set<std::string>* lists[kLangCount] = {&kEnWords, &kPtWords, &kEsWords, &kItWords};
-        bool hasTilde = false, hasPtMark = false, hasEsMark = false, hasItMark = false;
+        const std::set<std::string>* lists[kLangCount] = {&kEnWords, &kPtWords, &kEsWords, &kItWords, &kPlWords,
+                                                          &kDeWords, &kFrWords};
+        bool hasTilde = false, hasPtMark = false, hasEsMark = false, hasItMark = false, hasPlMark = false;
+        bool hasDeMark = false, hasFrMark = false;
 
         std::string word;
         auto flushWord = [&]() {
@@ -415,6 +460,20 @@ namespace
                 cp == 0xD9) {
                 hasItMark = true;
             }
+            // Letras que só o polonês usa entre as línguas latinas daqui: ą ę ł ń ś ź ż.
+            if (cp == 0x105 || cp == 0x119 || cp == 0x142 || cp == 0x144 || cp == 0x15B || cp == 0x17A ||
+                cp == 0x17C) {
+                hasPlMark = true;
+            }
+            // Alemão: umlauts e ß (nenhuma das outras línguas daqui usa).
+            if (cp == 0xE4 || cp == 0xF6 || cp == 0xFC || cp == 0xDF || cp == 0xC4 || cp == 0xD6 || cp == 0xDC) {
+                hasDeMark = true;
+            }
+            // Francês: œ, û, ë, î (o português e o italiano usam pouco ou nada disso).
+            if (cp == 0x153 || cp == 0x152 || cp == 0xFB || cp == 0xEB || cp == 0xEE || cp == 0xDB || cp == 0xCB ||
+                cp == 0xCE) {
+                hasFrMark = true;
+            }
             if (IsLatinLetter(cp)) {
                 AppendUtf8(word, LowerLatin(cp));
             } else if ((cp == '\'' || cp == 0x2019) && !word.empty() && i < text.size() &&
@@ -437,6 +496,15 @@ namespace
         }
         if (hasItMark) {
             sc.s[kIt] += 1;
+        }
+        if (hasPlMark) {
+            sc.s[kPl] += 2;
+        }
+        if (hasDeMark) {
+            sc.s[kDe] += 2;
+        }
+        if (hasFrMark) {
+            sc.s[kFr] += 2;
         }
         return sc;
     }
@@ -486,10 +554,39 @@ const char* DetectSourceLanguage(const std::string& text)
     return l < 0 ? "unknown" : kLatinNames[l];
 }
 
+bool HasForeignLatinWord(const std::string& text)
+{
+    const std::set<std::string>* foreign[] = {&kPtWords, &kEsWords, &kItWords, &kDeWords, &kFrWords};
+    std::string word;
+    auto isForeign = [&](const std::string& w) {
+        if (kEnWords.count(w)) {
+            return false;
+        }
+        for (const std::set<std::string>* list : foreign) {
+            if (list->count(w)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (size_t i = 0; i <= text.size(); ++i) {
+        const bool letter = i < text.size() && std::isalpha(static_cast<unsigned char>(text[i]));
+        if (letter) {
+            word.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(text[i]))));
+            continue;
+        }
+        if (!word.empty() && isForeign(word)) {
+            return true;
+        }
+        word.clear();
+    }
+    return false;
+}
+
 bool ShouldTranslate(const std::string& text, const char* targetLang)
 {
     const std::string target = NormalizeTarget(targetLang);
-    static const char* kTargets[] = {"en", "pt", "es", "it", "ru", "ja", "zh", "ko"};
+    static const char* kTargets[] = {"en", "pt", "es", "it", "ru", "ja", "zh", "ko", "pl", "de", "fr"};
     bool known = false;
     for (const char* k : kTargets) {
         known = known || target == k;
@@ -498,7 +595,8 @@ bool ShouldTranslate(const std::string& text, const char* targetLang)
         return false;
     }
     const char* src = DetectSourceLanguage(text);
-    if (std::strcmp(src, "unknown") == 0 || target == src) {
+    // Polonês não é origem: não há mod original em polonês, e não existe par pl-en. Texto em polonês fica como está.
+    if (std::strcmp(src, "unknown") == 0 || std::strcmp(src, "pl") == 0 || target == src) {
         return false;
     }
     // Sinal claro da língua de destino na linha, com origem fraca: deixa como está.

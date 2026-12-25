@@ -20,6 +20,10 @@ int main(){
  {"ja","お前に仕事がある。少し稼ぎたいならな。"},{"ja","街道の盗賊に気をつけろ。"},{"ja","誰だ？姿を見せろ！"},{"ja","リバーウッドへようこそ、旅人よ。"},
  {"zh","我有份工作给你，如果你想赚点钱的话。"},{"zh","小心路上的强盗。"},{"zh","谁在那里？出来！"},{"zh","欢迎来到河木镇，陌生人。"},
  {"ko","너에게 일이 하나 있다. 돈을 좀 벌고 싶다면."},{"ko","길가의 산적을 조심해라."},{"ko","거기 누구냐? 모습을 드러내라!"},{"ko","리버우드에 온 것을 환영한다, 낯선 이여."},
+ {"de","Ich habe einen Auftrag für dich, wenn du ein paar Münzen verdienen willst."},{"de","Pass auf die Banditen auf der Straße auf."},{"de","Wer da? Zeig dich!"},
+ {"de","Das ist alles, was ich habe. Nimm es und verschwinde."},{"de","Willkommen in Riverwood, Fremder."},{"de","Bei den Neun, was ist hier passiert?"},
+ {"fr","J'ai un travail pour toi, si tu veux gagner quelques pièces."},{"fr","Fais attention aux bandits sur la route."},{"fr","Qui est là ? Montre-toi !"},
+ {"fr","C'est tout ce que j'ai. Prends-le et va-t'en."},{"fr","Bienvenue à Riverwood, étranger."},{"fr","Par les Neuf, que s'est-il passé ici ?"},
  };
  int bad=0;
  for(auto&x:s){const char*g=DetectSourceLanguage(x.t); if(strcmp(g,x.l)){++bad;printf("MISS exp=%s got=%s %s\n",x.l,g,x.t);}}

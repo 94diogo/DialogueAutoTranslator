@@ -1,4 +1,4 @@
-// Sonda de viabilidade (Fase 1, passo 2). Não traduz nada.
+﻿// Sonda de viabilidade (Fase 1, passo 2). Não traduz nada.
 // Observa o diálogo e grava no log:
 //  - as opções da conversa (MenuTopicManager::dialogueList), quando o menu de diálogo abre;
 //  - o início de cada fala (TESTopicInfoEvent) e as legendas ativas (SubtitleManager::subtitles).
@@ -14,12 +14,18 @@
 #include "PostEdit.h"
 
 #include <atomic>
+#include <cctype>
+#include <cstdio>
+#include <cstring>
 #include <chrono>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <spdlog/sinks/basic_file_sink.h>
+#include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -49,23 +55,48 @@ namespace
         g_translator.Start(dir + L"\\dat_translator.exe", dir, logDir);
         // Aquece o par inglês -> idioma do pacote na thread de trabalho: o primeiro carregamento do
         // modelo leva ~1,5 s e, sem isso, a primeira fala da partida estoura o tempo de espera.
-        g_translator.Enqueue("Hello.", "en", dat::kTargetLang, [](const std::string&, const std::string&) {});
+        if (std::string(dat::kTargetLang) != "en") {
+            g_translator.Enqueue("Hello.", "en", dat::kTargetLang, [](const std::string&, const std::string&) {});
+        }
     }
 
     // Língua de origem do texto ("en", "ko"...) ou vazio = não traduzir. Usa o detector multilíngue
     // do LanguageGate: nunca traduz o que já está na língua do pacote, e "unknown" fica como está.
+    // Frase curta ou sem palavras comuns (ex.: "Citizen.", "Saadia, dear?") não passa no detector
+    // por palavras. Texto só em ASCII com letras é tratado como inglês, a língua do jogo base.
+    bool IsAsciiEnglishLike(const std::string& text)
+    {
+        int letters = 0;
+        for (const unsigned char c : text) {
+            if (c >= 0x80) {
+                return false;
+            }
+            if (std::isalpha(c)) {
+                ++letters;
+            }
+        }
+        return letters >= 3;
+    }
+
     std::string SourceLanguageOf(const std::string& text, const char* kind)
     {
+        const std::string detected = DetectSourceLanguage(text);
+        if (detected == "unknown") {
+            // Fallback: frase curta em inglês (o detector não tem palavras suficientes). Frase ASCII que
+            // tem palavra de outra língua latina ("te", "luchar"...) não entra aqui: senão um texto em
+            // espanhol ou português vai para en->destino e sai traduzido de novo.
+            if (IsAsciiEnglishLike(text) && !HasForeignLatinWord(text)) {
+                return "en";
+            }
+            logs::debug("pulado [{}] nao detectado texto='{}'", kind, text);
+            return {};
+        }
         if (!ShouldTranslate(text, dat::kTargetLang)) {
             // Debug: o hook chama isto a cada mensagem da UI, então em info lotaria o log.
-            logs::debug("pulado [{}] ja esta na lingua do pacote ou nao detectado texto='{}'", kind, text);
+            logs::debug("pulado [{}] ja esta na lingua do pacote texto='{}'", kind, text);
             return {};
         }
-        const std::string lang = DetectSourceLanguage(text);
-        if (lang == "unknown") {
-            return {};
-        }
-        return lang;
+        return detected;
     }
 
     // Troca o texto da legenda ativa no próprio jogo: a legenda vanilla e o Floating Subtitles
@@ -125,8 +156,20 @@ namespace
     // jogo, antes de o menu ou a legenda desenharem o texto. Devolve vazio quando o texto não é
     // inglês, quando o orçamento acabou ou quando o tradutor não respondeu a tempo. Texto sem
     // tradução fica para a próxima mensagem (não entra no cache).
+    // Saídas já traduzidas: o menu chama o hook a cada mensagem da UI e lê o texto que o próprio hook
+    // trocou. Sem esta lista, uma saída que parece inglês é traduzida de novo e a frase degrada.
+    std::mutex g_producedMutex;
+    std::unordered_set<std::string> g_produced;
+    constexpr size_t kProducedMax = 20000;
+
     std::optional<std::string> TranslateNow(const std::string& text, const char* kind)
     {
+        {
+            std::lock_guard<std::mutex> lock(g_producedMutex);
+            if (g_produced.count(text)) {
+                return std::nullopt;
+            }
+        }
         const std::string sourceLang = SourceLanguageOf(text, kind);
         if (sourceLang.empty() || dat::engine::RoutePairs(sourceLang, dat::kTargetLang).empty()) {
             return std::nullopt;
@@ -168,6 +211,13 @@ namespace
         // Pós-edição do idioma de destino (PostEdit): corrige nomes do mundo do jogo e, no chinês,
         // a pontuação. Para português, aplica a correção PT-BR (o modelo en-pt sai em pt-PT).
         const std::string ptBr = PostEdit(raw, dat::kTargetLang);
+        {
+            std::lock_guard<std::mutex> lock(g_producedMutex);
+            if (g_produced.size() >= kProducedMax) {
+                g_produced.clear();
+            }
+            g_produced.insert(ptBr);
+        }
         if (ptBr == raw) {
             logs::info("traducao [{}] original='{}' -> '{}'", kind, text, ptBr);
         } else {
@@ -247,6 +297,143 @@ namespace
         }
     };
 
+    // Traduz as respostas (NAM1, responseText) do tópico que está começando. A legenda é montada a
+    // partir desse texto logo depois do kTopicBegin, então trocar aqui faz a legenda já sair em
+    // português. Também cobre falas de NPC para NPC que aparecem como legenda.
+    void TranslateTopicResponses(RE::FormID a_formID)
+    {
+        auto* topic = RE::TESForm::LookupByID<RE::TESTopicInfo>(a_formID);
+        if (!topic) {
+            return;
+        }
+        RE::TESTopicInfo::TESResponseList buf{};
+        auto* list = topic->GetResponseList(&buf);
+        if (!list) {
+            return;
+        }
+        for (auto* response = list->head; response; response = response->next) {
+            const std::string src = response->responseText.c_str();
+            if (src.empty()) {
+                continue;
+            }
+            if (const auto ptBr = TranslateNow(src, "resposta-legenda")) {
+                response->responseText = ptBr->c_str();
+            }
+        }
+    }
+
+    // Hook no construtor de DialogueItem (RELOCATION 34413/35220). O DialogueItem copia o texto das
+    // respostas (DialogueResponse::text) que a legenda usa; traduzir aqui, logo depois da cópia,
+    // faz a legenda já sair em português. Chamado uma vez por fala.
+    using DialogueItemCtorFn = RE::DialogueItem* (*)(RE::DialogueItem*, RE::TESQuest*, RE::TESTopic*, RE::TESTopicInfo*, RE::TESObjectREFR*);
+    DialogueItemCtorFn g_dialogueItemCtor = nullptr;
+
+    void TranslateDialogueItemResponses(RE::DialogueItem* a_item)
+    {
+        if (!a_item) {
+            return;
+        }
+        BeginMessageBudget();
+        int count = 0;
+        for (auto* response : a_item->responses) {
+            if (!response) {
+                continue;
+            }
+            const std::string src = response->text.c_str();
+            ++count;
+            if (src.empty()) {
+                continue;
+            }
+            if (const auto ptBr = TranslateNow(src, "resposta-item")) {
+                response->text = ptBr->c_str();
+            }
+        }
+        logs::info("DialogueItem: {} resposta(s) processada(s)", count);
+    }
+
+    RE::DialogueItem* DialogueItemCtorHook(RE::DialogueItem* a_self, RE::TESQuest* a_quest, RE::TESTopic* a_topic,
+                                           RE::TESTopicInfo* a_info, RE::TESObjectREFR* a_speaker)
+    {
+        auto* result = g_dialogueItemCtor(a_self, a_quest, a_topic, a_info, a_speaker);
+        TranslateDialogueItemResponses(result ? result : a_self);
+        return result;
+    }
+
+    // Gancho em TESTopicInfo::GetResponseList: a fala lê a lista que esta função devolve (a legenda da
+    // conversa sai daí, não do DialogueItem). Cada resposta é traduzida antes de voltar para o chamador.
+    // Prólogo: 40 55 56 57 41 54 (push rbp/rsi/rdi/r12): 6 bytes são instruções inteiras.
+    using GetResponseListFn = RE::TESTopicInfo::TESResponseList* (*)(RE::TESTopicInfo*, RE::TESTopicInfo::TESResponseList*);
+    GetResponseListFn g_getResponseList = nullptr;
+
+    RE::TESTopicInfo::TESResponseList* GetResponseListHook(RE::TESTopicInfo* a_self, RE::TESTopicInfo::TESResponseList* a_list)
+    {
+        auto* result = g_getResponseList(a_self, a_list);
+        if (!result) {
+            return result;
+        }
+        BeginMessageBudget();
+        for (auto* response = result->head; response; response = response->next) {
+            const std::string src = response->responseText.c_str();
+            if (src.empty()) {
+                continue;
+            }
+            if (const auto ptBr = TranslateNow(src, "resposta-lista")) {
+                response->responseText = ptBr->c_str();
+            }
+        }
+        return result;
+    }
+
+    void InstallResponseListHook()
+    {
+        REL::Relocation<std::uintptr_t> fn{ RELOCATION_ID(25083, 25626) };
+        const auto addr = fn.address();
+        constexpr std::size_t kSteal = 6;
+        std::uint8_t original[kSteal]{};
+        std::memcpy(original, reinterpret_cast<const void*>(addr), kSteal);
+        const std::uint8_t expected[kSteal] = {0x40, 0x55, 0x56, 0x57, 0x41, 0x54};
+        if (std::memcmp(original, expected, kSteal) != 0) {
+            logs::error("GetResponseList: prologo inesperado, gancho não instalado");
+            return;
+        }
+        auto* stub = static_cast<std::uint8_t*>(SKSE::GetTrampoline().allocate(kSteal + 14));
+        std::memcpy(stub, original, kSteal);
+        stub[kSteal + 0] = 0xFF;  // jmp qword ptr [rip+0]
+        stub[kSteal + 1] = 0x25;
+        std::memset(stub + kSteal + 2, 0, 4);
+        const std::uint64_t back = addr + kSteal;
+        std::memcpy(stub + kSteal + 6, &back, 8);
+        g_getResponseList = reinterpret_cast<GetResponseListFn>(stub);
+        fn.write_branch<5>(&GetResponseListHook, true);
+        logs::info("hook do GetResponseList instalado (6 bytes copiados)");
+    }
+
+    void InstallDialogueItemHook()
+    {
+        // O prólogo do construtor é: 48 8B C4 (mov rax,rsp) | 48 89 48 08 (mov [rax+8],rcx) | ...
+        // O salto de 5 bytes cairia no meio da segunda instrução, então o original é copiado à mão
+        // para um trampolim de 7 bytes (instruções inteiras, sem RIP-relativo) seguido de salto de volta.
+        REL::Relocation<std::uintptr_t> ctor{ RELOCATION_ID(34413, 35220) };
+        const auto addr = ctor.address();
+        constexpr std::size_t kSteal = 7;
+        std::uint8_t original[kSteal]{};
+        std::memcpy(original, reinterpret_cast<const void*>(addr), kSteal);
+        if (original[0] != 0x48 || original[1] != 0x8B || original[2] != 0xC4) {
+            logs::error("DialogueItem: prólogo inesperado, gancho não instalado");
+            return;
+        }
+        auto* stub = static_cast<std::uint8_t*>(SKSE::GetTrampoline().allocate(kSteal + 14));
+        std::memcpy(stub, original, kSteal);
+        stub[kSteal + 0] = 0xFF;  // jmp qword ptr [rip+0]
+        stub[kSteal + 1] = 0x25;
+        std::memset(stub + kSteal + 2, 0, 4);
+        const std::uint64_t back = addr + kSteal;
+        std::memcpy(stub + kSteal + 6, &back, 8);
+        g_dialogueItemCtor = reinterpret_cast<DialogueItemCtorFn>(stub);
+        ctor.write_branch<5>(&DialogueItemCtorHook, true);  // o stub devolvido pelo SKSE não é usado
+        logs::info("hook do DialogueItem instalado (7 bytes copiados)");
+    }
+
     void InitializeLog()
     {
         auto path = logs::log_directory();
@@ -273,6 +460,28 @@ namespace
             static DialogueProbe probe;
             return probe;
         }
+
+        static void StartFrameScan()
+        {
+            std::thread([]() {
+                for (;;) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+                    if (scanPending.exchange(true)) {
+                        continue;  // a tarefa anterior ainda não rodou
+                    }
+                    if (auto* task = SKSE::GetTaskInterface()) {
+                        task->AddTask([]() {
+                            ScanTick();
+                            scanPending.store(false);
+                        });
+                    } else {
+                        scanPending.store(false);
+                    }
+                }
+            }).detach();
+        }
+
+        static inline std::atomic<bool> scanPending{false};
 
         RE::BSEventNotifyControl ProcessEvent(const RE::TESTopicInfoEvent* a_event,
                                               RE::BSTEventSource<RE::TESTopicInfoEvent>*) override
@@ -336,6 +545,10 @@ namespace
             std::vector<std::string> fresh;
             {
                 RE::BSSpinLockGuard guard(sm->lock);
+                if (sm->subtitles.empty()) {
+                    // Sem legenda na tela: a próxima fala (mesmo a mesma frase) é tratada de novo.
+                    loggedSubtitles.clear();
+                }
                 for (const auto& subtitle : sm->subtitles) {
                     std::string text = subtitle.subtitle.c_str();
                     if (loggedSubtitles.insert(text).second) {
@@ -348,8 +561,19 @@ namespace
             for (const auto& text : fresh) {
                 if (const auto ptBr = TranslateNow(text, "legenda")) {
                     ReplaceSubtitle(text, *ptBr);
+                    // A legenda já traduzida não entra no log nem na fila de novo.
+                    loggedSubtitles.insert(*ptBr);
                 }
             }
+        }
+
+        // Varredura periódica da lista de legendas: pega falas sem evento de tópico (conversa entre
+        // NPCs ao lado do jogador). Uma tarefa por vez, agendada de uma thread de fundo: reagendar a
+        // tarefa dentro dela mesma travou o jogo (01:57).
+        static void ScanTick()
+        {
+            BeginMessageBudget();
+            LogSubtitles();
         }
 
         static inline std::set<std::string> loggedSubtitles;
@@ -372,6 +596,9 @@ namespace
         if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
             RegisterProbes();
             DialogueMenuHook::Install();
+            InstallDialogueItemHook();
+            InstallResponseListHook();
+            DialogueProbe::StartFrameScan();
             StartTranslator();
         }
     }
@@ -381,7 +608,10 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
     InitializeLog();
-    SKSE::Init(a_skse, false);
+    SKSE::InitInfo info{};
+    info.trampoline = true;
+    info.trampolineSize = 4096;
+    SKSE::Init(a_skse, info);
     SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
     logs::info("DialogueAutoTranslator sonda carregada");
     return true;

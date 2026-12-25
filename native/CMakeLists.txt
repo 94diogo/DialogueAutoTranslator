@@ -38,7 +38,7 @@ target_link_libraries(DialogueAutoTranslator PRIVATE spdlog::spdlog)
 target_precompile_headers(DialogueAutoTranslator PRIVATE src/PCH.h)
 target_compile_definitions(DialogueAutoTranslator PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 
-# Idioma de destino do pacote: cmake ... -DDAT_TARGET_LANG=es (pt, es, it, ru, ja, zh, ko, en).
+# Idioma de destino do pacote: cmake ... -DDAT_TARGET_LANG=es (pt, es, it, ru, ja, zh, ko, en, pl).
 set(DAT_TARGET_LANG "pt" CACHE STRING "Idioma de destino do pacote")
 target_compile_definitions(DialogueAutoTranslator PRIVATE DAT_TARGET_LANG=\"${DAT_TARGET_LANG}\")
 target_compile_options(DialogueAutoTranslator PRIVATE /W4 /permissive- /Zc:preprocessor /utf-8)
